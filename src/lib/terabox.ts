@@ -20,7 +20,7 @@ import { MIRROR_ORIGINS, extractShareId, shareIdVariants } from "./validate";
 import type { TeraboxFile, TeraboxShare } from "../types";
 
 /** Hard cap on files returned, so a huge shared drive can't blow the response. */
-export const MAX_FILES = 200;
+export const MAX_FILES = 1000;
 /** How many directories deep a folder share is walked. */
 const MAX_DIR_DEPTH = 3;
 
