@@ -164,6 +164,20 @@ export async function openShare(
 
   const resolvedUrl = response.url || link;
   const html = await response.text();
+  const pageAuth = extractJsToken(html);
+  const pageRecord = extractShareRecord(html);
+  const passwordGate = looksPasswordProtected(html);
+  log("info", "share landing page inspected", {
+    origin_host: new URL(resolvedUrl).hostname,
+    http_status: response.status,
+    html_length: html.length,
+    page_auth_present: Boolean(pageAuth),
+    share_record_present: Boolean(
+      pageRecord.shareNumericId && pageRecord.uk && pageRecord.sign && pageRecord.timestamp,
+    ),
+    verification_wall: looksVerificationWalled(html),
+    password_gate: passwordGate,
+  });
 
   let shareId: string | null = null;
   for (const candidate of [resolvedUrl, link]) {
@@ -184,12 +198,12 @@ export async function openShare(
     shareId,
     origin: new URL(resolvedUrl).origin,
     resolvedUrl,
-    jsToken: extractJsToken(html),
+    jsToken: pageAuth,
     logId: extractLogId(html),
-    record: extractShareRecord(html),
+    record: pageRecord,
     cookie,
     html,
-    passwordGate: looksPasswordProtected(html),
+    passwordGate,
   };
 }
 
@@ -277,6 +291,13 @@ async function callList(
       }
 
       if (data.errno) {
+        log("warn", "TeraBox share listing returned errno", {
+          endpoint: "share/list",
+          origin_host: new URL(origin).hostname,
+          listing_errno: data.errno,
+          anonymous,
+          page_auth_present: Boolean(context.jsToken),
+        });
         // errno -9 is not sufficient proof of a password gate: TeraBox can
         // return it for a public share when this listing endpoint rejects the
         // request. The HTML gate check has already run in openShare(), so keep
@@ -359,6 +380,11 @@ async function callWap(
       );
 
       if (!response.ok) {
+        log("warn", "TeraBox mobile share page returned HTTP error", {
+          endpoint: "wap/share/filelist",
+          origin_host: new URL(origin).hostname,
+          http_status: response.status,
+        });
         lastError = ApiError.upstream(`WAP page returned status ${response.status}.`);
         continue;
       }
@@ -366,6 +392,14 @@ async function callWap(
       const html = await response.text();
       const state = parseInitialState(html);
       const files = collectRawFiles(state).filter((file) => !isDirectory(file));
+      log("info", "TeraBox mobile share page inspected", {
+        endpoint: "wap/share/filelist",
+        origin_host: new URL(origin).hostname,
+        html_length: html.length,
+        parsed_file_count: files.length,
+        page_auth_present: Boolean(extractJsToken(html)),
+        verification_wall: looksVerificationWalled(html),
+      });
 
       if (files.length === 0) {
         // Only now is the wall keyword meaningful. Checked first it misfires:
