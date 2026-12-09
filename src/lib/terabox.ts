@@ -171,6 +171,8 @@ export async function openShare(
     origin_host: new URL(resolvedUrl).hostname,
     http_status: response.status,
     html_length: html.length,
+    content_type: response.headers.get("content-type") ?? "",
+    final_origin: new URL(resolvedUrl).origin,
     page_auth_present: Boolean(pageAuth),
     share_record_present: Boolean(
       pageRecord.shareNumericId && pageRecord.uk && pageRecord.sign && pageRecord.timestamp,
@@ -295,7 +297,7 @@ async function callList(
           endpoint: "share/list",
           origin_host: new URL(origin).hostname,
           listing_errno: data.errno,
-          anonymous,
+          anonymous: options.anonymous,
           page_auth_present: Boolean(context.jsToken),
         });
         // errno -9 is not sufficient proof of a password gate: TeraBox can
@@ -854,6 +856,13 @@ export async function resolveShare(
       return hasSignature(share) ? share : await hydrateShare(share, effectiveCookie, budget);
     } catch (err) {
       const apiError = err instanceof ApiError ? err : ApiError.upstream(String(err));
+      log("warn", "share resolution strategy failed", {
+        strategy: strategy.name,
+        error_code: apiError.code,
+        error_status: apiError.status,
+        upstream_errno:
+          typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
+      });
       // A password gate or a deleted share won't be fixed by another strategy.
       if (
         apiError.code === ErrorCode.PASSWORD_REQUIRED ||
