@@ -77,7 +77,8 @@ export default {
     try {
       const metered =
         METERED_PATHS.has(url.pathname) ||
-        (url.pathname === "/" && !isLandingRequest(request, url));
+        (url.pathname === "/" &&
+          (request.method !== "GET" || url.searchParams.has("link") || url.searchParams.has("url")));
 
       if (metered) {
         const limit = checkRateLimit(env, clientIp(request));
