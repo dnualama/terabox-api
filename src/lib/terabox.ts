@@ -42,6 +42,48 @@ export const DOWNLOAD_HEADERS: Record<string, string> = {
   Referer: "https://www.terabox.com/",
 };
 
+/**
+ * Extract only non-sensitive diagnostic metadata when an upstream endpoint
+ * unexpectedly returns JSON where the share page HTML is expected.
+ * Never log the response body or arbitrary upstream strings.
+ */
+function summarizeJsonResponse(body: string): {
+  json_response: boolean;
+  json_errno: number | null;
+  json_code_present: boolean;
+  json_message_present: boolean;
+} {
+  try {
+    const value: unknown = JSON.parse(body);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return {
+        json_response: true,
+        json_errno: null,
+        json_code_present: false,
+        json_message_present: false,
+      };
+    }
+    const data = value as Record<string, unknown>;
+    return {
+      json_response: true,
+      json_errno: typeof data.errno === "number" ? data.errno : null,
+      json_code_present:
+        typeof data.code === "string" || typeof data.error_code === "string",
+      json_message_present:
+        typeof data.errmsg === "string" ||
+        typeof data.message === "string" ||
+        typeof data.error === "string",
+    };
+  } catch {
+    return {
+      json_response: false,
+      json_errno: null,
+      json_code_present: false,
+      json_message_present: false,
+    };
+  }
+}
+
 interface ListResponse {
   list?: RawFile[];
   errno?: number;
@@ -164,6 +206,7 @@ export async function openShare(
 
   const resolvedUrl = response.url || link;
   const html = await response.text();
+  const upstreamSummary = summarizeJsonResponse(html);
   const pageAuth = extractJsToken(html);
   const pageRecord = extractShareRecord(html);
   const passwordGate = looksPasswordProtected(html);
@@ -173,6 +216,7 @@ export async function openShare(
     html_length: html.length,
     content_type: response.headers.get("content-type") ?? "",
     final_origin: new URL(resolvedUrl).origin,
+    ...upstreamSummary,
     page_auth_present: Boolean(pageAuth),
     share_record_present: Boolean(
       pageRecord.shareNumericId && pageRecord.uk && pageRecord.sign && pageRecord.timestamp,
@@ -392,12 +436,15 @@ async function callWap(
       }
 
       const html = await response.text();
+      const upstreamSummary = summarizeJsonResponse(html);
       const state = parseInitialState(html);
       const files = collectRawFiles(state).filter((file) => !isDirectory(file));
       log("info", "TeraBox mobile share page inspected", {
         endpoint: "wap/share/filelist",
         origin_host: new URL(origin).hostname,
         html_length: html.length,
+        content_type: response.headers.get("content-type") ?? "",
+        ...upstreamSummary,
         parsed_file_count: files.length,
         page_auth_present: Boolean(extractJsToken(html)),
         verification_wall: looksVerificationWalled(html),
