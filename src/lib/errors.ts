@@ -118,9 +118,9 @@ export class ApiError extends Error {
 }
 
 /** Errnos that mean the page token went stale — refresh it and try again. */
-const STALE_TOKEN_ERRNOS = new Set([-6, 4000020, 400141, 460020]);
+const STALE_TOKEN_ERRNOS = new Set([-6]);
 /** Errnos that mean TeraBox wants a CAPTCHA solved. */
-const VERIFY_ERRNOS = new Set([400210, 460020]);
+const VERIFY_ERRNOS = new Set([400141, 4000020, 400210, 460020]);
 /** Errnos that mean the share is locked behind a password. */
 const PASSWORD_ERRNOS = new Set([-9, -12, -21]);
 
