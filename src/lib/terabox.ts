@@ -190,10 +190,23 @@ export async function openShare(
   cookie: string,
   budget: Budget,
 ): Promise<ShareContext> {
-  const response = await budget.fetch(link, {
-    headers: { ...BASE_HEADERS, Cookie: cookie },
-    redirect: "follow",
-  });
+  let response: Response;
+  try {
+    response = await budget.fetch(link, {
+      headers: { ...BASE_HEADERS, Cookie: cookie },
+      redirect: "follow",
+    });
+  } catch (err) {
+    const apiError = err instanceof ApiError ? err : ApiError.upstream("Share landing request failed.");
+    log("warn", "TeraBox share landing request failed", {
+      error_code: apiError.code,
+      error_status: apiError.status,
+      upstream_errno:
+        typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
+      budget_used: budget.used,
+    });
+    throw err;
+  }
 
   if (response.status === 404 || response.status === 410) {
     throw ApiError.notFound("That share link doesn't exist or has been deleted.");
@@ -210,7 +223,7 @@ export async function openShare(
   const pageAuth = extractJsToken(html);
   const pageRecord = extractShareRecord(html);
   const passwordGate = looksPasswordProtected(html);
-  log("info", "share landing page inspected", {
+  const landingDiagnostics = {
     origin_host: new URL(resolvedUrl).hostname,
     http_status: response.status,
     html_length: html.length,
@@ -223,7 +236,14 @@ export async function openShare(
     ),
     verification_wall: looksVerificationWalled(html),
     password_gate: passwordGate,
-  });
+  };
+  // Cloudflare's default log view often hides info-level events. Promote
+  // unexpected JSON/shell responses so the diagnostic survives that filter.
+  if (upstreamSummary.json_response || html.length < 500) {
+    log("warn", "TeraBox returned an unexpected share landing response", landingDiagnostics);
+  } else {
+    log("info", "share landing page inspected", landingDiagnostics);
+  }
 
   let shareId: string | null = null;
   for (const candidate of [resolvedUrl, link]) {
@@ -439,7 +459,7 @@ async function callWap(
       const upstreamSummary = summarizeJsonResponse(html);
       const state = parseInitialState(html);
       const files = collectRawFiles(state).filter((file) => !isDirectory(file));
-      log("info", "TeraBox mobile share page inspected", {
+      const wapDiagnostics = {
         endpoint: "wap/share/filelist",
         origin_host: new URL(origin).hostname,
         html_length: html.length,
@@ -448,7 +468,12 @@ async function callWap(
         parsed_file_count: files.length,
         page_auth_present: Boolean(extractJsToken(html)),
         verification_wall: looksVerificationWalled(html),
-      });
+      };
+      if (upstreamSummary.json_response || files.length === 0 || html.length < 500) {
+        log("warn", "TeraBox mobile share page returned an unexpected response", wapDiagnostics);
+      } else {
+        log("info", "TeraBox mobile share page inspected", wapDiagnostics);
+      }
 
       if (files.length === 0) {
         // Only now is the wall keyword meaningful. Checked first it misfires:
