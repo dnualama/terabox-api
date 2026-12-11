@@ -29,8 +29,8 @@ jobs:
 
       - name: Test TeraBox share endpoints
         env:
-          TERABOX_NDUS: ${{ secrets.TERABOX_NDUS }}
-          SHARE_URL: ${{ inputs.share_url }}
+          TERABOX_NDUS: \${{ secrets.TERABOX_NDUS }}
+          SHARE_URL: \${{ inputs.share_url }}
         run: |
           node --input-type=module <<'NODE'
           import TeraBoxApp from './seiya/api.js';
