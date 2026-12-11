@@ -29,8 +29,8 @@ jobs:
 
       - name: Test TeraBox share endpoints
         env:
-          TERABOX_NDUS: \${{ secrets.TERABOX_NDUS }}
-          SHARE_URL: \${{ inputs.share_url }}
+          TERABOX_NDUS: ${{ secrets.TERABOX_NDUS }}
+          SHARE_URL: ${{ inputs.share_url }}
         run: |
           node --input-type=module <<'NODE'
           import TeraBoxApp from './seiya/api.js';
@@ -44,8 +44,8 @@ jobs:
           let shareId = '';
           try {
             const u = new URL(process.env.SHARE_URL);
-            if (!/(^|\\.)terabox\\.com$/i.test(u.hostname)) throw new Error('host');
-            shareId = u.pathname.match(/\\/s\\/([^/?#]+)/)?.[1] || u.searchParams.get('surl') || '';
+            if (!/(^|\.)terabox\.com$/i.test(u.hostname)) throw new Error('host');
+            shareId = u.pathname.match(/\/s\/([^/?#]+)/)?.[1] || u.searchParams.get('surl') || '';
           } catch {
             console.log('RESULT: enlace no válido o dominio no reconocido.');
             process.exit(0);
