@@ -1,0 +1,98 @@
+name: TeraBox Node diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      share_url:
+        description: "Enlace de la carpeta TeraBox (no pegues cookies ni contraseñas aquí)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download Seiya client
+        run: |
+          git clone --depth 1 --branch package https://github.com/seiya-npm/terabox-api.git seiya
+          cd seiya
+          npm install --omit=dev --ignore-scripts
+
+      - name: Test TeraBox share endpoints
+        env:
+          TERABOX_NDUS: ${{ secrets.TERABOX_NDUS }}
+          SHARE_URL: ${{ inputs.share_url }}
+        run: |
+          node --input-type=module <<'NODE'
+          import TeraBoxApp from './seiya/api.js';
+
+          const ndus = (process.env.TERABOX_NDUS || '').trim();
+          if (!ndus) {
+            console.log('RESULT: falta el secreto TERABOX_NDUS en GitHub.');
+            process.exit(0);
+          }
+
+          let shareId = '';
+          try {
+            const u = new URL(process.env.SHARE_URL);
+            if (!/(^|\\.)terabox\\.com$/i.test(u.hostname)) throw new Error('host');
+            shareId = u.pathname.match(/\\/s\\/([^/?#]+)/)?.[1] || u.searchParams.get('surl') || '';
+          } catch {
+            console.log('RESULT: enlace no válido o dominio no reconocido.');
+            process.exit(0);
+          }
+          if (!shareId) {
+            console.log('RESULT: no se pudo extraer el identificador del enlace.');
+            process.exit(0);
+          }
+
+          const app = new TeraBoxApp(ndus);
+          let appDataOk = false;
+          try {
+            await app.updateAppData();
+            appDataOk = true;
+          } catch {
+            appDataOk = false;
+          }
+          console.log('APP_DATA:', JSON.stringify({
+            loaded: appDataOk,
+            jsTokenPresent: Boolean(app.data.jsToken),
+            csrfPresent: Boolean(app.data.csrf),
+            bdstokenPresent: Boolean(app.data.bdstoken)
+          }));
+
+          try {
+            const info = await app.shortUrlInfo(shareId);
+            console.log('SHORT_URL_INFO:', JSON.stringify({
+              errno: info?.errno ?? null,
+              message: String(info?.errmsg || info?.error_msg || info?.show_msg || '').slice(0, 160),
+              responseKeys: Object.keys(info || {}).slice(0, 20)
+            }));
+          } catch (e) {
+            console.log('SHORT_URL_INFO_ERROR:', e?.cause?.name || e?.name || 'Error');
+          }
+
+          try {
+            const list = await app.shortUrlList(shareId);
+            const arrayFields = Object.entries(list || {})
+              .filter(([, value]) => Array.isArray(value))
+              .map(([key, value]) => ({ field: key, count: value.length }));
+            console.log('SHARE_LIST:', JSON.stringify({
+              errno: list?.errno ?? null,
+              message: String(list?.errmsg || list?.error_msg || list?.show_msg || '').slice(0, 160),
+              arrays: arrayFields,
+              responseKeys: Object.keys(list || {}).slice(0, 20)
+            }));
+          } catch (e) {
+            console.log('SHARE_LIST_ERROR:', e?.cause?.name || e?.name || 'Error');
+          }
+          NODE
