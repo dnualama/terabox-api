@@ -35,7 +35,8 @@ jobs:
           node --input-type=module <<'NODE'
           import TeraBoxApp from './seiya/api.js';
 
-          const ndus = (process.env.TERABOX_NDUS || '').trim();
+          const cookieValue = (process.env.TERABOX_NDUS || '').trim().split(',')[0].trim();
+          const ndus = cookieValue.replace(/^ndus=/i, '').trim();
           if (!ndus) {
             console.log('RESULT: falta el secreto TERABOX_NDUS en GitHub.');
             process.exit(0);
