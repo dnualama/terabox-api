@@ -67,8 +67,7 @@ function summarizeJsonResponse(body: string): {
     return {
       json_response: true,
       json_errno: typeof data.errno === "number" ? data.errno : null,
-      json_code_present:
-        typeof data.code === "string" || typeof data.error_code === "string",
+      json_code_present: typeof data.code === "string" || typeof data.error_code === "string",
       json_message_present:
         typeof data.errmsg === "string" ||
         typeof data.message === "string" ||
@@ -197,12 +196,12 @@ export async function openShare(
       redirect: "follow",
     });
   } catch (err) {
-    const apiError = err instanceof ApiError ? err : ApiError.upstream("Share landing request failed.");
+    const apiError =
+      err instanceof ApiError ? err : ApiError.upstream("Share landing request failed.");
     log("warn", "TeraBox share landing request failed", {
       error_code: apiError.code,
       error_status: apiError.status,
-      upstream_errno:
-        typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
+      upstream_errno: typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
       budget_used: budget.used,
     });
     throw err;
@@ -932,8 +931,7 @@ export async function resolveShare(
         strategy: strategy.name,
         error_code: apiError.code,
         error_status: apiError.status,
-        upstream_errno:
-          typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
+        upstream_errno: typeof apiError.details?.errno === "number" ? apiError.details.errno : null,
       });
       // A password gate or a deleted share won't be fixed by another strategy.
       if (
@@ -1080,7 +1078,9 @@ export async function freshDownloadLink(
     }
   }
 
-  throw lastError ?? ApiError.upstreamUnexpected("TeraBox returned no download link for this file.");
+  throw (
+    lastError ?? ApiError.upstreamUnexpected("TeraBox returned no download link for this file.")
+  );
 }
 
 /**

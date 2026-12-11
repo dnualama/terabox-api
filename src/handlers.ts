@@ -574,7 +574,6 @@ export function handleLanding(ctx: RequestContext): Response {
   return htmlResponse(landingPage(ctx.url.origin, Boolean(ctx.env.API_KEY)));
 }
 
-
 /** Serve the mobile-first CloudPlayer UI at /player. */
 export function handlePlayer(ctx: RequestContext): Response {
   return htmlResponse(playerPage(Boolean(ctx.env.API_KEY)));
