@@ -45,7 +45,7 @@ jobs:
           let shareId = '';
           try {
             const u = new URL(process.env.SHARE_URL);
-            if (!/(^|\.)terabox\.com$/i.test(u.hostname)) throw new Error('host');
+            if (!/(^|\.)((1024)?terabox)\.com$/i.test(u.hostname)) throw new Error('host');
             shareId = u.pathname.match(/\/s\/([^/?#]+)/)?.[1] || u.searchParams.get('surl') || '';
           } catch {
             console.log('RESULT: enlace no válido o dominio no reconocido.');
