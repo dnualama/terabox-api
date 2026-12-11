@@ -17,9 +17,6 @@ import { log } from "./lib/log";
 import { checkRateLimit, rateLimitHeaders } from "./lib/ratelimit";
 import type { Env } from "./types";
 
-/** Endpoints that stay open even when API_KEY is configured. */
-const PUBLIC_PATHS = new Set(["/", "/health", "/openapi.json", "/favicon.ico", "/player"]);
-
 /** Endpoints that hit TeraBox, and are therefore rate limited. */
 const METERED_PATHS = new Set(["/api/resolve", "/api/batch", "/stream", "/hls", "/segment"]);
 
