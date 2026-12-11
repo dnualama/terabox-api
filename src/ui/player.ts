@@ -1,7 +1,7 @@
 /**
  * CloudPlayer — mobile-first playback UI served by the Worker at /player.
  */
-export function playerPage(authRequired: boolean): string {
+export function playerPage(_authRequired: boolean): string {
   return `<!doctype html>
 <html lang="es">
 <head>
