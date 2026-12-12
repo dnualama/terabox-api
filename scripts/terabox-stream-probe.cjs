@@ -155,9 +155,10 @@ async function main() {
     console.log(`${quality.label} manifest is HLS: ${isHls}`);
 
     if (!isHls) {
-      const bodyType = /^\s*</.test(playlist.body)
+      const trimmedBody = playlist.body.trimStart();
+      const bodyType = trimmedBody.startsWith("<")
         ? "HTML/XML-like response"
-        : /^\s*[\[{]/.test(playlist.body)
+        : trimmedBody.startsWith("{") || trimmedBody.startsWith("[")
           ? "JSON-like response"
           : "other non-HLS response";
       console.log(`${quality.label} response classification: ${bodyType}`);
