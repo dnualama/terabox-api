@@ -49,11 +49,7 @@ async function main() {
 
     page.on("request", (request) => {
       const url = request.url();
-      if (
-        !streamUrl &&
-        url.includes("/share/streaming") &&
-        url.includes("M3U8_SUBTITLE_SRT")
-      ) {
+      if (!streamUrl && url.includes("/share/streaming") && url.includes("M3U8_SUBTITLE_SRT")) {
         streamUrl = url.replace("M3U8_SUBTITLE_SRT", "M3U8_FLV_264_480");
       }
     });
@@ -88,9 +84,9 @@ async function main() {
 
   const headers = {
     "User-Agent": UA,
-    "Referer": shareUrl,
-    "Origin": "https://www.terabox.com",
-    "Accept": "*/*",
+    Referer: shareUrl,
+    Origin: "https://www.terabox.com",
+    Accept: "*/*",
   };
 
   let playlistUrl = streamUrl;
@@ -102,21 +98,30 @@ async function main() {
     playlistText = await playlistResponse.text();
   } catch (_error) {
     console.log("Cookie-free manifest request: NETWORK ERROR (details suppressed).");
-    console.log("RESULT: Browser captured a stream request, but Node could not fetch its manifest.");
+    console.log(
+      "RESULT: Browser captured a stream request, but Node could not fetch its manifest.",
+    );
     process.exit(0);
   }
 
   console.log("Cookie-free manifest HTTP: " + playlistResponse.status);
-  console.log("Manifest content-type: " + (playlistResponse.headers.get("content-type") || "unknown"));
+  console.log(
+    "Manifest content-type: " + (playlistResponse.headers.get("content-type") || "unknown"),
+  );
   console.log("Manifest looks like HLS: " + playlistText.trimStart().startsWith("#EXTM3U"));
 
   if (!playlistResponse.ok || !playlistText.trimStart().startsWith("#EXTM3U")) {
-    console.log("RESULT: Captured request is not accessible as an HLS manifest without browser cookies.");
+    console.log(
+      "RESULT: Captured request is not accessible as an HLS manifest without browser cookies.",
+    );
     process.exit(0);
   }
 
   // Resolve the first variant playlist if this is a master playlist.
-  const lines = playlistText.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const lines = playlistText
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
   let nextUri = null;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
@@ -136,7 +141,9 @@ async function main() {
       process.exit(0);
     }
     console.log("Variant playlist HTTP: " + playlistResponse.status);
-    console.log("Variant playlist looks like HLS: " + playlistText.trimStart().startsWith("#EXTM3U"));
+    console.log(
+      "Variant playlist looks like HLS: " + playlistText.trimStart().startsWith("#EXTM3U"),
+    );
     if (!playlistResponse.ok || !playlistText.trimStart().startsWith("#EXTM3U")) {
       console.log("RESULT: Master manifest works, but variant playlist is inaccessible.");
       process.exit(0);
@@ -161,7 +168,9 @@ async function main() {
     const segmentResponse = await fetch(segmentUrl, { headers, redirect: "follow" });
     const sample = await readSmall(segmentResponse, 2048);
     console.log("Cookie-free first segment HTTP: " + segmentResponse.status);
-    console.log("Segment content-type: " + (segmentResponse.headers.get("content-type") || "unknown"));
+    console.log(
+      "Segment content-type: " + (segmentResponse.headers.get("content-type") || "unknown"),
+    );
     console.log("Segment bytes sampled: " + sample.length);
     console.log(
       "RESULT: " +
