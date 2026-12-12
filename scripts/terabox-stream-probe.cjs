@@ -10,31 +10,48 @@ if (!/^https?:\/\/(www\.)?(1024)?terabox\.com\/s\//i.test(shareUrl)) {
   process.exit(2);
 }
 
-// Ask GitHub Actions to mask the full URL if it appears in an unexpected error.
 console.log(`::add-mask::${shareUrl}`);
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
-async function readSmall(response, limit = 2048) {
+async function readSmall(response, limit = 1024) {
   const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const chunks = [];
+  if (!reader) return 0;
   let size = 0;
   while (size < limit) {
     const { value, done } = await reader.read();
     if (done) break;
-    const part = value.subarray(0, limit - size);
-    chunks.push(part);
-    size += part.length;
-    if (part.length < value.length) break;
+    size += Math.min(value.length, limit - size);
+    if (size >= limit) break;
   }
   await reader.cancel().catch(() => {});
-  return Buffer.concat(chunks.map((x) => Buffer.from(x)));
+  return size;
+}
+
+function parsePlaylist(text) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  const variants = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+      const uri = lines.slice(i + 1).find((line) => line && !line.startsWith("#"));
+      const resolution = lines[i].match(/RESOLUTION=(\d+x\d+)/)?.[1] || "unknown";
+      const bandwidth = lines[i].match(/BANDWIDTH=(\d+)/)?.[1] || "unknown";
+      if (uri) variants.push({ uri, resolution, bandwidth });
+    }
+  }
+  const segments = lines.filter((line) => line && !line.startsWith("#"));
+  return { variants, segments };
+}
+
+async function fetchPlaylist(url, headers) {
+  const response = await fetch(url, { headers, redirect: "follow" });
+  const body = await response.text();
+  return { response, body, finalUrl: response.url || url };
 }
 
 async function main() {
-  let streamUrl = null;
+  let capturedUrl = null;
   let browserTitle = "";
   let finalHost = "";
 
@@ -46,11 +63,10 @@ async function main() {
   try {
     const context = await browser.newContext({ userAgent: UA });
     const page = await context.newPage();
-
     page.on("request", (request) => {
       const url = request.url();
-      if (!streamUrl && url.includes("/share/streaming") && url.includes("M3U8_SUBTITLE_SRT")) {
-        streamUrl = url.replace("M3U8_SUBTITLE_SRT", "M3U8_FLV_264_480");
+      if (!capturedUrl && url.includes("/share/streaming") && url.includes("M3U8_SUBTITLE_SRT")) {
+        capturedUrl = url;
       }
     });
 
@@ -60,25 +76,23 @@ async function main() {
       browserTitle = await page.title().catch(() => "");
       finalHost = new URL(page.url()).host;
     } catch (_error) {
-      console.log(
-        "Browser navigation: failed or timed out (details suppressed to protect the share link).",
-      );
+      console.log("Browser navigation: failed or timed out (details suppressed).");
       try {
         finalHost = new URL(page.url()).host;
       } catch {
-        // The final URL may be unavailable after a navigation failure.
+        // Final URL may be unavailable.
       }
     }
 
-    console.log("Browser capture: " + (streamUrl ? "FOUND /share/streaming request" : "NOT FOUND"));
+    console.log("Browser capture: " + (capturedUrl ? "FOUND /share/streaming request" : "NOT FOUND"));
     console.log("Browser final host: " + (finalHost || "unavailable"));
     console.log("Page title available: " + Boolean(browserTitle));
   } finally {
     await browser.close();
   }
 
-  if (!streamUrl) {
-    console.log("RESULT: No HLS request was captured during the browser page load.");
+  if (!capturedUrl) {
+    console.log("RESULT: No HLS request was captured during browser page load.");
     process.exit(0);
   }
 
@@ -89,99 +103,96 @@ async function main() {
     Accept: "*/*",
   };
 
-  let playlistUrl = streamUrl;
-  let playlistResponse;
-  let playlistText = "";
+  const qualities = [
+    { label: "360p", token: "M3U8_FLV_264_360" },
+    { label: "480p", token: "M3U8_FLV_264_480" },
+    { label: "720p", token: "M3U8_FLV_264_720" },
+    { label: "1080p", token: "M3U8_FLV_264_1080" },
+  ];
 
-  try {
-    playlistResponse = await fetch(playlistUrl, { headers, redirect: "follow" });
-    playlistText = await playlistResponse.text();
-  } catch (_error) {
-    console.log("Cookie-free manifest request: NETWORK ERROR (details suppressed).");
-    console.log(
-      "RESULT: Browser captured a stream request, but Node could not fetch its manifest.",
-    );
-    process.exit(0);
-  }
+  let successfulQuality = false;
+  for (const quality of qualities) {
+    const candidateUrl = capturedUrl.replace("M3U8_SUBTITLE_SRT", quality.token);
+    if (candidateUrl === capturedUrl) continue;
 
-  console.log("Cookie-free manifest HTTP: " + playlistResponse.status);
-  console.log(
-    "Manifest content-type: " + (playlistResponse.headers.get("content-type") || "unknown"),
-  );
-  console.log("Manifest looks like HLS: " + playlistText.trimStart().startsWith("#EXTM3U"));
-
-  if (!playlistResponse.ok || !playlistText.trimStart().startsWith("#EXTM3U")) {
-    console.log(
-      "RESULT: Captured request is not accessible as an HLS manifest without browser cookies.",
-    );
-    process.exit(0);
-  }
-
-  // Resolve the first variant playlist if this is a master playlist.
-  const lines = playlistText
-    .split(/\r?\n/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  let nextUri = null;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
-      nextUri = lines.slice(i + 1).find((x) => !x.startsWith("#")) || null;
-      break;
-    }
-  }
-
-  if (nextUri) {
-    playlistUrl = new URL(nextUri, playlistResponse.url || streamUrl).href;
+    let playlist;
     try {
-      playlistResponse = await fetch(playlistUrl, { headers, redirect: "follow" });
-      playlistText = await playlistResponse.text();
+      playlist = await fetchPlaylist(candidateUrl, headers);
     } catch (_error) {
-      console.log("Variant playlist request: NETWORK ERROR (details suppressed).");
-      console.log("RESULT: Master manifest works, but variant playlist could not be fetched.");
-      process.exit(0);
+      console.log(`${quality.label} manifest: NETWORK ERROR`);
+      continue;
     }
-    console.log("Variant playlist HTTP: " + playlistResponse.status);
-    console.log(
-      "Variant playlist looks like HLS: " + playlistText.trimStart().startsWith("#EXTM3U"),
-    );
-    if (!playlistResponse.ok || !playlistText.trimStart().startsWith("#EXTM3U")) {
-      console.log("RESULT: Master manifest works, but variant playlist is inaccessible.");
-      process.exit(0);
+
+    const isHls =
+      playlist.response.ok && playlist.body.trimStart().startsWith("#EXTM3U");
+    console.log(`${quality.label} manifest HTTP: ${playlist.response.status}`);
+    console.log(`${quality.label} manifest is HLS: ${isHls}`);
+    if (!isHls) continue;
+
+    successfulQuality = true;
+    const parsed = parsePlaylist(playlist.body);
+    let mediaPlaylistUrl = playlist.finalUrl;
+    let mediaSegments = parsed.segments;
+
+    if (parsed.variants.length) {
+      console.log(`${quality.label} master variants: ${parsed.variants.length}`);
+      for (const variant of parsed.variants) {
+        console.log(
+          `${quality.label} available variant: resolution=${variant.resolution}, bandwidth=${variant.bandwidth}`,
+        );
+      }
+      const selected = [...parsed.variants].sort((a, b) => {
+        const height = (value) => Number(value.resolution.split("x")[1]) || 0;
+        return height(b) - height(a);
+      })[0];
+      try {
+        const variantResult = await fetchPlaylist(
+          new URL(selected.uri, playlist.finalUrl).href,
+          headers,
+        );
+        console.log(`${quality.label} selected variant HTTP: ${variantResult.response.status}`);
+        if (!variantResult.response.ok || !variantResult.body.trimStart().startsWith("#EXTM3U")) {
+          console.log(`${quality.label} selected variant is not accessible.`);
+          continue;
+        }
+        mediaPlaylistUrl = variantResult.finalUrl;
+        mediaSegments = parsePlaylist(variantResult.body).segments;
+      } catch (_error) {
+        console.log(`${quality.label} selected variant: NETWORK ERROR`);
+        continue;
+      }
     }
+
+    if (!mediaSegments.length) {
+      console.log(`${quality.label} media segments: none found`);
+      continue;
+    }
+
+    const toCheck = mediaSegments.slice(0, 3);
+    let passed = 0;
+    for (let i = 0; i < toCheck.length; i++) {
+      try {
+        const segmentUrl = new URL(toCheck[i], mediaPlaylistUrl).href;
+        const response = await fetch(segmentUrl, { headers, redirect: "follow" });
+        const bytes = await readSmall(response);
+        const ok = response.ok && bytes > 0;
+        if (ok) passed++;
+        console.log(
+          `${quality.label} segment ${i + 1}: HTTP ${response.status}, sampled bytes ${bytes}, ${ok ? "OK" : "FAILED"}`,
+        );
+      } catch (_error) {
+        console.log(`${quality.label} segment ${i + 1}: NETWORK ERROR`);
+      }
+    }
+    console.log(`${quality.label} consecutive segments passed: ${passed}/${toCheck.length}`);
   }
 
-  let segmentUri = null;
-  for (const line of playlistText.split(/\r?\n/).map((x) => x.trim())) {
-    if (line && !line.startsWith("#")) {
-      segmentUri = line;
-      break;
-    }
-  }
-
-  if (!segmentUri) {
-    console.log("RESULT: HLS manifest is readable but contains no media segment URI.");
-    process.exit(0);
-  }
-
-  const segmentUrl = new URL(segmentUri, playlistResponse.url || playlistUrl).href;
-  try {
-    const segmentResponse = await fetch(segmentUrl, { headers, redirect: "follow" });
-    const sample = await readSmall(segmentResponse, 2048);
-    console.log("Cookie-free first segment HTTP: " + segmentResponse.status);
-    console.log(
-      "Segment content-type: " + (segmentResponse.headers.get("content-type") || "unknown"),
-    );
-    console.log("Segment bytes sampled: " + sample.length);
-    console.log(
-      "RESULT: " +
-        (segmentResponse.ok && sample.length > 0
-          ? "SUCCESS - first media segment is accessible without Chromium cookies."
-          : "Manifest is accessible, but first media segment failed without Chromium cookies."),
-    );
-  } catch (_error) {
-    console.log("First segment request: NETWORK ERROR (details suppressed).");
-    console.log("RESULT: Manifest works, but segment access failed.");
-  }
+  console.log(
+    "RESULT: " +
+      (successfulQuality
+        ? "HLS quality variants were tested; inspect per-quality segment results above."
+        : "No tested quality variant returned an accessible HLS manifest."),
+  );
 }
 
 main().catch((_error) => {
