@@ -59,7 +59,7 @@ async function main() {
       await page.waitForTimeout(35000);
       browserTitle = await page.title().catch(() => "");
       finalHost = new URL(page.url()).host;
-    } catch (error) {
+    } catch (_error) {
       console.log("Browser navigation: failed or timed out (details suppressed to protect the share link).");
       try { finalHost = new URL(page.url()).host; } catch {}
     }
@@ -90,7 +90,7 @@ async function main() {
   try {
     playlistResponse = await fetch(playlistUrl, { headers, redirect: "follow" });
     playlistText = await playlistResponse.text();
-  } catch (error) {
+  } catch (_error) {
     console.log("Cookie-free manifest request: NETWORK ERROR (details suppressed).");
     console.log("RESULT: Browser captured a stream request, but Node could not fetch its manifest.");
     process.exit(0);
@@ -120,7 +120,7 @@ async function main() {
     try {
       playlistResponse = await fetch(playlistUrl, { headers, redirect: "follow" });
       playlistText = await playlistResponse.text();
-    } catch (error) {
+    } catch (_error) {
       console.log("Variant playlist request: NETWORK ERROR (details suppressed).");
       console.log("RESULT: Master manifest works, but variant playlist could not be fetched.");
       process.exit(0);
@@ -156,7 +156,7 @@ async function main() {
     console.log("RESULT: " + (segmentResponse.ok && sample.length > 0
       ? "SUCCESS - first media segment is accessible without Chromium cookies."
       : "Manifest is accessible, but first media segment failed without Chromium cookies."));
-  } catch (error) {
+  } catch (_error) {
     console.log("First segment request: NETWORK ERROR (details suppressed).");
     console.log("RESULT: Manifest works, but segment access failed.");
   }
