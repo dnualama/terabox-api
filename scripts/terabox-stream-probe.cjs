@@ -162,7 +162,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+main().catch((_error) => {
   console.error("Probe failed (details suppressed to protect the share link).");
   process.exit(1);
 });
