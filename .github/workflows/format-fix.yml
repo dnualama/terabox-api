@@ -25,7 +25,7 @@ jobs:
         run: npm ci
 
       - name: Format files flagged by CI
-        run: npx prettier --write docs/ARCHITECTURE.md src/handlers.ts src/index.ts src/lib/terabox-parse.ts src/lib/terabox.ts
+        run: npx prettier --write docs/ARCHITECTURE.md src/handlers.ts src/index.ts src/lib/terabox-parse.ts src/lib/terabox.ts scripts/terabox-stream-probe.cjs
 
       - name: Commit formatting changes
         run: |
@@ -35,6 +35,6 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/ARCHITECTURE.md src/handlers.ts src/index.ts src/lib/terabox-parse.ts src/lib/terabox.ts
+          git add docs/ARCHITECTURE.md src/handlers.ts src/index.ts src/lib/terabox-parse.ts src/lib/terabox.ts scripts/terabox-stream-probe.cjs
           git commit -m "style: apply Prettier formatting"
           git push
