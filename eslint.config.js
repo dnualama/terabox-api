@@ -22,7 +22,7 @@ const workerGlobals = {
   setTimeout: "readonly",
 };
 
-/** Globals available in a plain Node.js script (scripts/, examples/*.mjs). */
+/** Globals available in a plain Node.js script. */
 const nodeGlobals = {
   ...workerGlobals,
   process: "readonly",
@@ -44,14 +44,25 @@ export default tseslint.config(
     languageOptions: { globals: workerGlobals },
   },
   {
-    files: ["scripts/**/*.mjs", "examples/**/*.mjs"],
+    files: ["scripts/**/*.mjs", "scripts/**/*.cjs", "examples/**/*.mjs"],
     languageOptions: { globals: nodeGlobals },
+  },
+  {
+    files: ["scripts/**/*.cjs"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
+      "no-empty": ["error", { allowEmptyCatch: true }],
+    },
   },
   {
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "error",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+        },
       ],
     },
   },
