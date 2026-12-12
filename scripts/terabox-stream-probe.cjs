@@ -84,7 +84,9 @@ async function main() {
       }
     }
 
-    console.log("Browser capture: " + (capturedUrl ? "FOUND /share/streaming request" : "NOT FOUND"));
+    console.log(
+      "Browser capture: " + (capturedUrl ? "FOUND /share/streaming request" : "NOT FOUND"),
+    );
     console.log("Browser final host: " + (finalHost || "unavailable"));
     console.log("Page title available: " + Boolean(browserTitle));
   } finally {
@@ -123,8 +125,7 @@ async function main() {
       continue;
     }
 
-    const isHls =
-      playlist.response.ok && playlist.body.trimStart().startsWith("#EXTM3U");
+    const isHls = playlist.response.ok && playlist.body.trimStart().startsWith("#EXTM3U");
     console.log(`${quality.label} manifest HTTP: ${playlist.response.status}`);
     console.log(`${quality.label} manifest is HLS: ${isHls}`);
     if (!isHls) continue;
