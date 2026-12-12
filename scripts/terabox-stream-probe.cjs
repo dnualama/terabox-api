@@ -14,20 +14,7 @@ console.log(`::add-mask::${shareUrl}`);
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-
-async function readSmall(response, limit = 1024) {
-  const reader = response.body?.getReader();
-  if (!reader) return 0;
-  let size = 0;
-  while (size < limit) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += Math.min(value.length, limit - size);
-    if (size >= limit) break;
-  }
-  await reader.cancel().catch(() => {});
-  return size;
-}
+const MAX_SEGMENT_BYTES = 32 * 1024 * 1024;
 
 function parsePlaylist(text) {
   const lines = text.split(/\r?\n/).map((line) => line.trim());
@@ -40,8 +27,10 @@ function parsePlaylist(text) {
       if (uri) variants.push({ uri, resolution, bandwidth });
     }
   }
-  const segments = lines.filter((line) => line && !line.startsWith("#"));
-  return { variants, segments };
+  return {
+    variants,
+    segments: lines.filter((line) => line && !line.startsWith("#")),
+  };
 }
 
 async function fetchPlaylist(url, headers) {
@@ -50,10 +39,39 @@ async function fetchPlaylist(url, headers) {
   return { response, body, finalUrl: response.url || url };
 }
 
+function inspectMedia(bytes) {
+  if (bytes.length >= 8 && bytes.toString("ascii", 4, 8) === "ftyp") return "MP4/fMP4";
+  if (bytes.length >= 1 && bytes[0] === 0x47) return "MPEG-TS (sync byte)";
+  return "unknown media container";
+}
+
+async function downloadCompleteSegment(url, headers) {
+  const response = await fetch(url, { headers, redirect: "follow" });
+  if (!response.ok) {
+    return { ok: false, status: response.status, bytes: 0, type: "unavailable" };
+  }
+  const declaredLength = Number(response.headers.get("content-length") || 0);
+  if (declaredLength > MAX_SEGMENT_BYTES) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, status: response.status, bytes: 0, type: "over safety limit" };
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_SEGMENT_BYTES) {
+    return { ok: false, status: response.status, bytes: buffer.length, type: "invalid size" };
+  }
+  return {
+    ok: true,
+    status: response.status,
+    bytes: buffer.length,
+    type: response.headers.get("content-type") || "unknown",
+    buffer,
+  };
+}
+
 async function main() {
   let capturedUrl = null;
-  let browserTitle = "";
   let finalHost = "";
+  let pageTitleAvailable = false;
 
   const browser = await chromium.launch({
     headless: true,
@@ -73,7 +91,7 @@ async function main() {
     try {
       await page.goto(shareUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
       await page.waitForTimeout(35000);
-      browserTitle = await page.title().catch(() => "");
+      pageTitleAvailable = Boolean(await page.title().catch(() => ""));
       finalHost = new URL(page.url()).host;
     } catch (_error) {
       console.log("Browser navigation: failed or timed out (details suppressed).");
@@ -88,7 +106,7 @@ async function main() {
       "Browser capture: " + (capturedUrl ? "FOUND /share/streaming request" : "NOT FOUND"),
     );
     console.log("Browser final host: " + (finalHost || "unavailable"));
-    console.log("Page title available: " + Boolean(browserTitle));
+    console.log("Page title available: " + pageTitleAvailable);
   } finally {
     await browser.close();
   }
@@ -104,7 +122,6 @@ async function main() {
     Origin: "https://www.terabox.com",
     Accept: "*/*",
   };
-
   const qualities = [
     { label: "360p", token: "M3U8_FLV_264_360" },
     { label: "480p", token: "M3U8_FLV_264_480" },
@@ -112,7 +129,11 @@ async function main() {
     { label: "1080p", token: "M3U8_FLV_264_1080" },
   ];
 
-  let successfulQuality = false;
+  let testedHls = 0;
+  let allFullSegmentsPassed = true;
+  let delayed480Url = null;
+  let delayed480SegmentUrl = null;
+
   for (const quality of qualities) {
     const candidateUrl = capturedUrl.replace("M3U8_SUBTITLE_SRT", quality.token);
     if (candidateUrl === capturedUrl) continue;
@@ -122,15 +143,26 @@ async function main() {
       playlist = await fetchPlaylist(candidateUrl, headers);
     } catch (_error) {
       console.log(`${quality.label} manifest: NETWORK ERROR`);
+      if (quality.label === "360p" || quality.label === "480p") allFullSegmentsPassed = false;
       continue;
     }
 
     const isHls = playlist.response.ok && playlist.body.trimStart().startsWith("#EXTM3U");
     console.log(`${quality.label} manifest HTTP: ${playlist.response.status}`);
+    console.log(`${quality.label} content-type: ${playlist.response.headers.get("content-type") || "unknown"}`);
     console.log(`${quality.label} manifest is HLS: ${isHls}`);
-    if (!isHls) continue;
 
-    successfulQuality = true;
+    if (!isHls) {
+      const bodyType = /^\s*</.test(playlist.body)
+        ? "HTML/XML-like response"
+        : /^\s*[\[{]/.test(playlist.body)
+          ? "JSON-like response"
+          : "other non-HLS response";
+      console.log(`${quality.label} response classification: ${bodyType}`);
+      continue;
+    }
+
+    testedHls++;
     const parsed = parsePlaylist(playlist.body);
     let mediaPlaylistUrl = playlist.finalUrl;
     let mediaSegments = parsed.segments;
@@ -154,44 +186,82 @@ async function main() {
         console.log(`${quality.label} selected variant HTTP: ${variantResult.response.status}`);
         if (!variantResult.response.ok || !variantResult.body.trimStart().startsWith("#EXTM3U")) {
           console.log(`${quality.label} selected variant is not accessible.`);
+          if (quality.label === "360p" || quality.label === "480p") allFullSegmentsPassed = false;
           continue;
         }
         mediaPlaylistUrl = variantResult.finalUrl;
         mediaSegments = parsePlaylist(variantResult.body).segments;
       } catch (_error) {
         console.log(`${quality.label} selected variant: NETWORK ERROR`);
+        if (quality.label === "360p" || quality.label === "480p") allFullSegmentsPassed = false;
         continue;
       }
     }
 
     if (!mediaSegments.length) {
       console.log(`${quality.label} media segments: none found`);
+      if (quality.label === "360p" || quality.label === "480p") allFullSegmentsPassed = false;
       continue;
     }
 
-    const toCheck = mediaSegments.slice(0, 3);
-    let passed = 0;
-    for (let i = 0; i < toCheck.length; i++) {
+    if (quality.label === "480p") {
+      delayed480Url = candidateUrl;
+      delayed480SegmentUrl = new URL(mediaSegments[0], mediaPlaylistUrl).href;
+    }
+
+    const buffers = [];
+    let qualityPassed = true;
+    for (let i = 0; i < Math.min(3, mediaSegments.length); i++) {
       try {
-        const segmentUrl = new URL(toCheck[i], mediaPlaylistUrl).href;
-        const response = await fetch(segmentUrl, { headers, redirect: "follow" });
-        const bytes = await readSmall(response);
-        const ok = response.ok && bytes > 0;
-        if (ok) passed++;
+        const segmentUrl = new URL(mediaSegments[i], mediaPlaylistUrl).href;
+        const segment = await downloadCompleteSegment(segmentUrl, headers);
+        const ok = segment.ok && segment.bytes > 0;
+        if (ok) buffers.push(segment.buffer);
+        else qualityPassed = false;
         console.log(
-          `${quality.label} segment ${i + 1}: HTTP ${response.status}, sampled bytes ${bytes}, ${ok ? "OK" : "FAILED"}`,
+          `${quality.label} full segment ${i + 1}: HTTP ${segment.status}, bytes ${segment.bytes}, type ${segment.type}, ${ok ? "OK" : "FAILED"}`,
         );
       } catch (_error) {
-        console.log(`${quality.label} segment ${i + 1}: NETWORK ERROR`);
+        qualityPassed = false;
+        console.log(`${quality.label} full segment ${i + 1}: NETWORK ERROR`);
       }
     }
-    console.log(`${quality.label} consecutive segments passed: ${passed}/${toCheck.length}`);
+
+    if (buffers.length) {
+      const joined = Buffer.concat(buffers);
+      console.log(`${quality.label} combined segment bytes: ${joined.length}`);
+      console.log(`${quality.label} combined media signature: ${inspectMedia(joined)}`);
+      console.log(`${quality.label} in-memory concatenation: ${qualityPassed && buffers.length === Math.min(3, mediaSegments.length) ? "SUCCESS" : "INCOMPLETE"}`);
+    }
+    if ((quality.label === "360p" || quality.label === "480p") && !qualityPassed) {
+      allFullSegmentsPassed = false;
+    }
+  }
+
+  if (delayed480Url && delayed480SegmentUrl) {
+    console.log("Delayed access test: waiting 60 seconds before rechecking 480p.");
+    await new Promise((resolve) => setTimeout(resolve, 60000));
+    try {
+      const delayedPlaylist = await fetchPlaylist(delayed480Url, headers);
+      const manifestOk =
+        delayedPlaylist.response.ok && delayedPlaylist.body.trimStart().startsWith("#EXTM3U");
+      console.log(`Delayed 480p manifest HTTP: ${delayedPlaylist.response.status}`);
+      console.log(`Delayed 480p manifest HLS: ${manifestOk}`);
+      const delayedSegment = await downloadCompleteSegment(delayed480SegmentUrl, headers);
+      console.log(
+        `Delayed 480p first segment: HTTP ${delayedSegment.status}, bytes ${delayedSegment.bytes}, ${delayedSegment.ok ? "OK" : "FAILED"}`,
+      );
+    } catch (_error) {
+      console.log("Delayed 480p recheck: NETWORK ERROR");
+    }
+  } else {
+    console.log("Delayed access test: skipped because 480p playlist or segment was unavailable.");
   }
 
   console.log(
     "RESULT: " +
-      (successfulQuality
-        ? "HLS quality variants were tested; inspect per-quality segment results above."
+      (testedHls
+        ? `HLS manifests tested: ${testedHls}; full 360p/480p segment check: ${allFullSegmentsPassed ? "PASSED" : "INCOMPLETE OR FAILED"}.`
         : "No tested quality variant returned an accessible HLS manifest."),
   );
 }
