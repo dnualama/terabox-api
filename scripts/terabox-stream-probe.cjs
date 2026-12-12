@@ -49,7 +49,11 @@ async function main() {
 
     page.on("request", (request) => {
       const url = request.url();
-      if (!streamUrl && url.includes("/share/streaming") && url.includes("M3U8_SUBTITLE_SRT")) {
+      if (
+        !streamUrl &&
+        url.includes("/share/streaming") &&
+        url.includes("M3U8_SUBTITLE_SRT")
+      ) {
         streamUrl = url.replace("M3U8_SUBTITLE_SRT", "M3U8_FLV_264_480");
       }
     });
@@ -60,8 +64,14 @@ async function main() {
       browserTitle = await page.title().catch(() => "");
       finalHost = new URL(page.url()).host;
     } catch (_error) {
-      console.log("Browser navigation: failed or timed out (details suppressed to protect the share link).");
-      try { finalHost = new URL(page.url()).host; } catch {}
+      console.log(
+        "Browser navigation: failed or timed out (details suppressed to protect the share link).",
+      );
+      try {
+        finalHost = new URL(page.url()).host;
+      } catch {
+        // The final URL may be unavailable after a navigation failure.
+      }
     }
 
     console.log("Browser capture: " + (streamUrl ? "FOUND /share/streaming request" : "NOT FOUND"));
@@ -153,9 +163,12 @@ async function main() {
     console.log("Cookie-free first segment HTTP: " + segmentResponse.status);
     console.log("Segment content-type: " + (segmentResponse.headers.get("content-type") || "unknown"));
     console.log("Segment bytes sampled: " + sample.length);
-    console.log("RESULT: " + (segmentResponse.ok && sample.length > 0
-      ? "SUCCESS - first media segment is accessible without Chromium cookies."
-      : "Manifest is accessible, but first media segment failed without Chromium cookies."));
+    console.log(
+      "RESULT: " +
+        (segmentResponse.ok && sample.length > 0
+          ? "SUCCESS - first media segment is accessible without Chromium cookies."
+          : "Manifest is accessible, but first media segment failed without Chromium cookies."),
+    );
   } catch (_error) {
     console.log("First segment request: NETWORK ERROR (details suppressed).");
     console.log("RESULT: Manifest works, but segment access failed.");
