@@ -149,7 +149,9 @@ async function main() {
 
     const isHls = playlist.response.ok && playlist.body.trimStart().startsWith("#EXTM3U");
     console.log(`${quality.label} manifest HTTP: ${playlist.response.status}`);
-    console.log(`${quality.label} content-type: ${playlist.response.headers.get("content-type") || "unknown"}`);
+    console.log(
+      `${quality.label} content-type: ${playlist.response.headers.get("content-type") || "unknown"}`,
+    );
     console.log(`${quality.label} manifest is HLS: ${isHls}`);
 
     if (!isHls) {
@@ -231,7 +233,9 @@ async function main() {
       const joined = Buffer.concat(buffers);
       console.log(`${quality.label} combined segment bytes: ${joined.length}`);
       console.log(`${quality.label} combined media signature: ${inspectMedia(joined)}`);
-      console.log(`${quality.label} in-memory concatenation: ${qualityPassed && buffers.length === Math.min(3, mediaSegments.length) ? "SUCCESS" : "INCOMPLETE"}`);
+      console.log(
+        `${quality.label} in-memory concatenation: ${qualityPassed && buffers.length === Math.min(3, mediaSegments.length) ? "SUCCESS" : "INCOMPLETE"}`,
+      );
     }
     if ((quality.label === "360p" || quality.label === "480p") && !qualityPassed) {
       allFullSegmentsPassed = false;
